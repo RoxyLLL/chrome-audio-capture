@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>Audio Capture</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <h1>Audio Capture</h1>
+      <p class="subtitle">实时语音翻译</p>
+    </header>
+
+    <div class="card">
+      <label for="apikey-input">硅基流动 API Key</label>
+      <div class="input-row">
+        <input id="apikey-input" type="password" spellcheck="false"
+               placeholder="sk-xxxxxxxxxxxxxxxx" />
+        <button id="btn-save-key" class="btn-sm">保存</button>
+      </div>
+      <span id="apikey-saved-hint" class="hint"></span>
+    </div>
+
+    <div class="card">
+      <label for="groq-apikey-input">Groq API Key <span class="label-note">Whisper · 可选</span></label>
+      <div class="input-row">
+        <input id="groq-apikey-input" type="password" spellcheck="false"
+               placeholder="gsk_xxxxxxxxxxxxxxxx" />
+        <button id="btn-save-groq-key" class="btn-sm">保存</button>
+      </div>
+      <span id="groq-apikey-saved-hint" class="hint"></span>
+    </div>
+
+    <div class="card">
+      <label for="source-lang">音频源语言</label>
+      <select id="source-lang">
+        <option value="auto">自动检测</option>
+        <option value="en">英语 (English)</option>
+        <option value="ja">日语 (日本語)</option>
+        <option value="ko">韩语 (한국어)</option>
+      </select>
+    </div>
+
+    <div class="card" id="status-card">
+      <div class="status-row">
+        <span class="status-dot" id="apikey-dot"></span>
+        <span class="status-key">API Key</span>
+        <span id="apikey-status" class="status-val">—</span>
+      </div>
+      <div class="status-row">
+        <span class="status-dot" id="capture-dot"></span>
+        <span class="status-key">捕获状态</span>
+        <span id="capture-status" class="status-val">—</span>
+      </div>
+      <div class="status-row">
+        <span class="status-dot muted"></span>
+        <span class="status-key">Session</span>
+        <span id="session-count" class="status-val">0</span>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="btn-start" class="btn-primary">开始捕获</button>
+      <button id="btn-stop" class="btn-danger">停止捕获</button>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

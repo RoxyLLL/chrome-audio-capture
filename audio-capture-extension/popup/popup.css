@@ -1,0 +1,325 @@
+/* popup.css — 商业级暗色主题 UI */
+
+:root {
+  --bg:            #18181B;
+  --bg-card:       #27272A;
+  --bg-input:      #18181B;
+  --border:        rgba(255, 255, 255, 0.06);
+  --border-hover:  rgba(255, 255, 255, 0.12);
+  --border-focus:  #818CF8;
+  --glow:          rgba(99, 102, 241, 0.20);
+  --text:          #F4F4F5;
+  --text-secondary:#A1A1AA;
+  --text-muted:    #71717A;
+  --accent:        #6366F1;
+  --accent-hover:  #818CF8;
+  --success:       #22C55E;
+  --danger:        #DC2626;
+  --danger-border: rgba(220, 38, 38, 0.30);
+  --danger-bg:     rgba(220, 38, 38, 0.10);
+  --radius:        10px;
+  --radius-sm:     6px;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  width: 340px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.container {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ── Header ─────────────────────────────────────────────────────────── */
+
+.header {
+  text-align: center;
+  padding: 2px 0 6px;
+}
+
+.header h1 {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -0.3px;
+}
+
+.subtitle {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  letter-spacing: 0.2px;
+}
+
+/* ── Card ───────────────────────────────────────────────────────────── */
+
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 4px 8px rgba(0, 0, 0, 0.15);
+}
+
+.card > label {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.label-note {
+  font-weight: 400;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+/* ── Input Row ──────────────────────────────────────────────────────── */
+
+.input-row {
+  display: flex;
+  gap: 8px;
+}
+
+.input-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 12px;
+  font-family: "SF Mono", "Cascadia Code", "Consolas", "Courier New", monospace;
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.input-row input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+.input-row input:focus {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px var(--glow);
+}
+
+/* ── Save Button ────────────────────────────────────────────────────── */
+
+.btn-sm {
+  padding: 8px 14px;
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  background: var(--accent);
+  color: #fff;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s ease, transform 0.10s ease, box-shadow 0.15s ease;
+}
+
+.btn-sm:hover {
+  background: var(--accent-hover);
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
+}
+
+.btn-sm:active {
+  transform: scale(0.95);
+}
+
+/* ── Hint ───────────────────────────────────────────────────────────── */
+
+.hint {
+  display: block;
+  font-size: 11px;
+  margin-top: 6px;
+  min-height: 16px;
+  color: var(--text-muted);
+  transition: color 0.2s;
+}
+
+/* ── Select ─────────────────────────────────────────────────────────── */
+
+select {
+  width: 100%;
+  padding: 8px 32px 8px 10px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 12px;
+  font-family: system-ui, -apple-system, sans-serif;
+  outline: none;
+  cursor: pointer;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23A1A1AA' d='M6 7.5L1.5 3h9z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+select:focus {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px var(--glow);
+}
+
+select option {
+  background: var(--bg-card);
+  color: var(--text);
+}
+
+/* ── Status Dashboard ───────────────────────────────────────────────── */
+
+#status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.status-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 呼吸灯 */
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-muted);
+  transition: background 0.3s, box-shadow 0.3s;
+}
+
+.status-dot.on {
+  background: var(--success);
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.6);
+  animation: dot-pulse 2s ease-in-out infinite;
+}
+
+.status-dot.off {
+  background: var(--text-muted);
+  box-shadow: none;
+  animation: none;
+}
+
+.status-dot.muted {
+  background: var(--text-muted);
+  box-shadow: none;
+  animation: none;
+}
+
+@keyframes dot-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.35; transform: scale(0.75); }
+}
+
+.status-key {
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 56px;
+}
+
+.status-val {
+  font-size: 12px;
+  font-weight: 600;
+  margin-left: auto;
+  text-align: right;
+  transition: color 0.2s;
+}
+
+/* ── Controls ───────────────────────────────────────────────────────── */
+
+.controls {
+  display: flex;
+  gap: 12px;
+  margin-top: 2px;
+}
+
+.btn-primary,
+.btn-danger {
+  flex: 1;
+  padding: 11px 0;
+  border: none;
+  border-radius: var(--radius);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  letter-spacing: 0.3px;
+  transition: background 0.15s ease, transform 0.10s ease, box-shadow 0.15s ease,
+              border-color 0.15s ease, opacity 0.15s ease;
+}
+
+/* 开始捕获 */
+.btn-primary {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.30);
+}
+
+.btn-primary:hover {
+  background: var(--accent-hover);
+  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.40);
+}
+
+.btn-primary:active {
+  transform: scale(0.97);
+}
+
+/* 停止捕获（克制红色） */
+.btn-danger {
+  background: transparent;
+  color: var(--danger);
+  border: 1px solid var(--danger-border);
+}
+
+.btn-danger:hover {
+  background: var(--danger-bg);
+  border-color: rgba(220, 38, 38, 0.50);
+}
+
+.btn-danger:active {
+  transform: scale(0.97);
+}
+
+/* 禁用态 */
+.btn-primary:disabled,
+.btn-danger:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  pointer-events: none;
+  box-shadow: none;
+}
+
+/* ── Scrollbar ──────────────────────────────────────────────────────── */
+
+::-webkit-scrollbar {
+  width: 4px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.10);
+  border-radius: 2px;
+}

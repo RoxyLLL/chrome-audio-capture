@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Video Audio Capture",
+  "version": "0.3.0",
+  "description": "实时捕获页面视频音频，通过 SiliconFlow 云端 API 进行语音转写与同声传译",
+
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "tabs",
+    "tabCapture",
+    "offscreen"
+  ],
+
+  "host_permissions": [
+    "<all_urls>",
+    "https://api.siliconflow.cn/*"
+  ],
+
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "world": "ISOLATED",
+      "run_at": "document_idle"
+    }
+  ],
+
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "Video Audio Capture"
+  }
+}
