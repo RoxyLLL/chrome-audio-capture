@@ -85,6 +85,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
     case 'capture_stopped':
       clearSystemStatus();
+      knownTasks.clear();
       break;
 
     case 'stream_subtitle':
@@ -284,7 +285,16 @@ function handleStreamSubtitle(msg) {
     span = document.createElement('span');
     span.id = 'subtitle-' + taskId;
     span.className = 'subtitle-span streaming';
-    subtitleList.appendChild(span);
+
+    const taskNum = Number.parseInt(taskId, 10);
+    let insertBefore = null;
+    for (const [existingId, existingSpan] of knownTasks.entries()) {
+      if (Number.parseInt(existingId, 10) > taskNum) {
+        insertBefore = existingSpan;
+        break;
+      }
+    }
+    subtitleList.insertBefore(span, insertBefore);
     knownTasks.set(taskId, span);
 
     // 清理过期 span（超过 MAX_SPANS 句）

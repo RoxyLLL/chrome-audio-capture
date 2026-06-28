@@ -1,13 +1,13 @@
 // offscreen.js — 音频捕获 + WAV 封装 + SiliconFlow API 直连 + content script 字幕推送
 // 此处拥有完整的 AudioContext / getUserMedia / chrome.* API 权限
 // apiKey 由 service worker 在 start-capture 消息中传入，不再独立读 storage
+// 音频处理已迁移至 AudioWorkletNode（audio-processor.js），替代废弃的 ScriptProcessorNode
 
 const SAMPLE_RATE = 16000;
-const FIRST_CHUNK_SECONDS = 1.0;    // 首件加速：1.0s 快速触发第一句
-const REGULAR_CHUNK_SECONDS = 1.0;  // 常规切片：1.0s
-const CHUNK_SAMPLES = SAMPLE_RATE * REGULAR_CHUNK_SECONDS;  // 最大缓冲
-const PROCESSOR_BUFFER = 4096;
-const VAD_RMS_THRESHOLD = 0.005;    // RMS 低于此值视为静音，跳过 ASR
+const FIRST_CHUNK_SECONDS = 1.0;
+const REGULAR_CHUNK_SECONDS = 1.0;
+const VAD_RMS_THRESHOLD = 0.005;
+const DEDUP_WINDOW = 3;             // Whisper 幻觉去重：最近 N 条 ASR 结果的滑动窗口
 
 const SILICONFLOW_BASE = 'https://api.siliconflow.cn/v1';
 const ASR_MODEL = 'FunAudioLLM/SenseVoiceSmall';
@@ -38,23 +38,20 @@ function buildMessages(textToTranslate) {
 let audioContext = null;
 let stream = null;
 let source = null;
-let processor = null;
+let workletNode = null;         // AudioWorkletNode（替代废弃的 ScriptProcessorNode）
 let silentGain = null;
-let chunkBuffer = null;
-let chunkOffset = 0;
 
 // ── 会话状态 ────────────────────────────────────────────────────────────
 let globalApiKey = '';          // SiliconFlow API Key (LLM + ASR fallback)
 let globalGroqApiKey = '';      // Groq API Key (Whisper ASR primary)
 let targetTabId = null;
 let processingChain = Promise.resolve();  // 串行化 API 调用，防止字幕乱序
-let englishBuffer = '';         // 文本缓冲池：积累 ASR 碎片直到形成完整意群
-// isTranslating 锁已废除！前端通过 taskId 独立渲染 span，LLM 请求全并发运行
+let asrBuffer = '';             // 文本缓冲池：积累 ASR 碎片直到形成完整意群
 let sourceLang = 'auto';        // 源语言：传给 ASR 提升准确率 + 动态 LLM prompt
 let translationHistory = [];   // 滑动记忆窗口：存储最近 3 轮 {en, zh} 对，注入 LLM 上下文
 let groqCooldownUntil = 0;     // Groq 429 熔断冷却期时间戳，冷却期内跳过 Groq 直连 SenseVoice
-let dynamicChunkThreshold = SAMPLE_RATE * FIRST_CHUNK_SECONDS;  // 动态切片阈值
-let isFirstChunk = true;       // 首件标记：首件用 1.5s，后续恢复 3.0s
+let recentASRResults = [];     // Whisper 幻觉去重：最近 N 条 ASR 结果
+let englishBuffer = '';        // 英文缓冲池：积累 ASR 输出，直到达到翻译条件
 
 // ═══════════════════════════════════════════════════════════════════════════
 // encodeWAV — Float32 PCM → WAV Blob（内存中手写 RIFF/WAV 头，零依赖）
@@ -138,17 +135,14 @@ async function startCapture(streamId, tabId, key, lang) {
     return { ok: false, error: 'API Key 未设置，请在弹窗中配置 SiliconFlow API Key' };
   }
 
-  // 防重入：先彻底清理上一次的 AudioContext
+  // 防重入：先彻底清理上一次的 AudioContext，但保留当前 key 以便立即重启
   const savedGroqKey = globalGroqApiKey;
-  await stopCapture();
+  await stopCapture({ preserveKeys: true });
 
-  // stopCapture 会清 globalApiKey/globalGroqApiKey，在清理完成后立刻重新赋值
   globalApiKey = key;
   globalGroqApiKey = savedGroqKey;
   sourceLang = lang || 'auto';
-  // 重置动态切片：首件用 1.5s 快速出字
-  isFirstChunk = true;
-  dynamicChunkThreshold = SAMPLE_RATE * FIRST_CHUNK_SECONDS;
+  recentASRResults = [];
   console.log('[Offscreen] Key 前5位: %s  源语言: %s  首件加速: %.1fs',
     globalApiKey ? globalApiKey.substring(0, 5) : 'UNDEFINED', sourceLang, FIRST_CHUNK_SECONDS);
 
@@ -197,40 +191,24 @@ async function startCapture(streamId, tabId, key, lang) {
     silentGain.gain.value = 0;
     silentGain.connect(audioContext.destination);
 
-    // ScriptProcessorNode：音频切片
-    processor = audioContext.createScriptProcessor(PROCESSOR_BUFFER, 2, 1);
-    chunkBuffer = new Float32Array(CHUNK_SAMPLES);  // 按最大尺寸分配
-    chunkOffset = 0;
-
-    processor.onaudioprocess = (event) => {
-      const leftChannel = event.inputBuffer.getChannelData(0);
-      const rightChannel = event.inputBuffer.numberOfChannels > 1
-        ? event.inputBuffer.getChannelData(1)
-        : null;
-
-      for (let i = 0; i < leftChannel.length; i++) {
-        if (chunkOffset >= dynamicChunkThreshold) {
-          flushChunk();
-          chunkOffset = 0;
-        }
-        chunkBuffer[chunkOffset] = rightChannel
-          ? (leftChannel[i] + rightChannel[i]) * 0.5
-          : leftChannel[i];
-        chunkOffset++;
-      }
-
-      const outLeft = event.outputBuffer.getChannelData(0);
-      outLeft.set(leftChannel);
+    // AudioWorklet：在独立线程中累积 PCM，替代废弃的 ScriptProcessorNode
+    await audioContext.audioWorklet.addModule('audio-processor.js');
+    workletNode = new AudioWorkletNode(audioContext, 'audio-capture-processor', {
+      processorOptions: { sampleRate: SAMPLE_RATE }
+    });
+    workletNode.port.onmessage = (event) => {
+      if (!event.data || event.data.type !== 'chunk') return;
+      processingChain = processingChain.then(() => processChunk(event.data.samples));
     };
 
     // 连接音频图
-    //  处理路径: source → processor → silentGain(0) → destination (静音，维持 onaudioprocess)
+    //  处理路径: source → workletNode → silentGain(0) → destination (静音，维持独立线程处理)
     //  听觉路径: source → destination (恢复被 tabCapture 静音的原声)
-    source.connect(processor);
-    processor.connect(silentGain);
+    source.connect(workletNode);
+    workletNode.connect(silentGain);
     source.connect(audioContext.destination);
 
-    console.log('[Offscreen] 音频图已连接 (处理路径 + 听觉路径)');
+    console.log('[Offscreen] AudioWorklet 音频图已连接 (处理路径 + 听觉路径)');
     return { ok: true };
   } catch (err) {
     console.error('[Offscreen] startCapture 失败:', err.message);
@@ -243,19 +221,9 @@ async function startCapture(streamId, tabId, key, lang) {
 // 音频切片 → 异步处理（不阻塞 audio process 回调）
 // ═══════════════════════════════════════════════════════════════════════════
 
-function flushChunk() {
-  // 使用当前实际长度的样本（动态阈值决定），而非固定 CHUNK_SAMPLES
-  const actualLen = chunkOffset;
-  const float32Copy = chunkBuffer.slice(0, actualLen);
-
-  if (isFirstChunk) {
-    isFirstChunk = false;
-    dynamicChunkThreshold = SAMPLE_RATE * REGULAR_CHUNK_SECONDS;
-    console.log('[Offscreen] 首件已触发 (%.1fs 样本) → 后续切片恢复 %.1fs',
-      FIRST_CHUNK_SECONDS, REGULAR_CHUNK_SECONDS);
-  }
-
-  processingChain = processingChain.then(() => processChunk(float32Copy));
+function handleWorkletChunk(message) {
+  if (!message || message.type !== 'chunk') return;
+  processingChain = processingChain.then(() => processChunk(message.samples));
 }
 
 async function processChunk(float32Data) {
@@ -282,6 +250,15 @@ async function processChunk(float32Data) {
   }
 
   if (!text) return;
+
+  if (recentASRResults.includes(text)) {
+    console.log('[Offscreen] ASR 重复文本，跳过: %s', text);
+    return;
+  }
+  recentASRResults.push(text);
+  if (recentASRResults.length > DEDUP_WINDOW) {
+    recentASRResults.shift();
+  }
 
   // Step 4: 追加到文本缓冲池
   englishBuffer += (englishBuffer ? ' ' : '') + text;
@@ -451,9 +428,8 @@ async function runTranslation(textToTranslate) {
               fullTranslation += delta;
             }
           } catch (_) {
-            // JSON 被网络截断 → 放回缓冲区，等下一个 chunk 拼好再解析
-            streamBuffer = lines.slice(i).join('\n') +
-              (streamBuffer ? '\n' + streamBuffer : '');
+            // 仅将当前未完成行放回 buffer，已处理的行不重试，避免死循环
+            streamBuffer = trimmed + (streamBuffer ? '\n' + streamBuffer : '');
             break;
           }
         }
@@ -502,11 +478,11 @@ function sendStreamChunk(taskId, original, text, isFinal) {
 // 停止捕获：清理所有音频资源
 // ═══════════════════════════════════════════════════════════════════════════
 
-async function stopCapture() {
-  if (processor) {
-    processor.disconnect();
-    processor.onaudioprocess = null;
-    processor = null;
+async function stopCapture({ preserveKeys = false } = {}) {
+  if (workletNode) {
+    workletNode.port.postMessage({ type: 'stop' });
+    workletNode.disconnect();
+    workletNode = null;
   }
   if (silentGain) {
     silentGain.disconnect();
@@ -528,12 +504,13 @@ async function stopCapture() {
   }
 
   targetTabId = null;
-  globalApiKey = '';
-  globalGroqApiKey = '';
+  if (!preserveKeys) {
+    globalApiKey = '';
+    globalGroqApiKey = '';
+  }
   englishBuffer = '';
   translationHistory = [];
   groqCooldownUntil = 0;
-  isFirstChunk = true;
-  dynamicChunkThreshold = SAMPLE_RATE * FIRST_CHUNK_SECONDS;
+  recentASRResults = [];
   processingChain = Promise.resolve();
 }
