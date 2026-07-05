@@ -96,21 +96,28 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════
-// 3. Shadow DOM 字幕渲染 —— Span 独立挂载架构，绝不 innerHTML 清屏
+// 3. Shadow DOM 字幕渲染 —— 块状双语渲染 + 拖拽支持
 // ═══════════════════════════════════════════════════════════════════════
 
 const SUBTITLE_IDLE_MS = 5000;
 const SUBTITLE_HOST_ID = 'audio-capture-subtitles';
-const MAX_SPANS = 3;
+const MAX_SPANS = 5; // 增加显示句数
 
 let subtitleHost = null;
 let subtitleShadow = null;
 let subtitleWrapper = null;
-let subtitleOriginal = null;
 let subtitleList = null;
+let subtitleHeader = null;
 let idleSubtitleTimer = null;
-let knownTasks = new Map();          // taskId → span 元素映射
+let knownTasks = new Map();          // taskId → { block, origDiv, transDiv }
 let systemStatus = null;             // "正在连接翻译引擎..." 指示器
+
+// 拖拽相关状态
+let isDragging = false;
+let dragStartX = 0;
+let dragStartY = 0;
+let initialLeft = 0;
+let initialTop = 0;
 
 function ensureSubtitleContainer() {
   if (subtitleHost && subtitleHost.isConnected) return;
@@ -118,7 +125,7 @@ function ensureSubtitleContainer() {
     subtitleHost = null;
     subtitleShadow = null;
     subtitleWrapper = null;
-    subtitleOriginal = null;
+    subtitleHeader = null;
     subtitleList = null;
     systemStatus = null;
     knownTasks.clear();
@@ -129,8 +136,8 @@ function ensureSubtitleContainer() {
   subtitleHost.style.cssText = [
     'position: fixed;',
     'bottom: 10%;',
-    'left: 0;',
-    'width: 100%;',
+    'left: 50%;',
+    'transform: translateX(-50%);',
     'z-index: 2147483647;',
     'pointer-events: none;',
     'display: flex;',
@@ -143,58 +150,117 @@ function ensureSubtitleContainer() {
   const style = document.createElement('style');
   style.textContent = `
     .wrapper {
+      pointer-events: auto;
       display: none;
       flex-direction: column;
-      align-items: center;
-      gap: 8px;
-      padding: 14px 28px;
-      background: rgba(0, 0, 0, 0.72);
-      border-radius: 10px;
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
+      background: rgba(28, 28, 28, 0.85);
+      border-radius: 12px;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      width: 800px;
       max-width: 90vw;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
     }
     .wrapper.on {
       display: flex;
     }
-    .original-row {
-      color: #ffffff;
-      font-size: 17px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      font-weight: 400;
-      text-shadow:
-        0 1px 3px rgba(0, 0, 0, 0.85),
-        0 0 8px rgba(0, 0, 0, 0.6);
-      text-align: center;
-      line-height: 1.45;
+    .drag-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 16px;
+      background: rgba(0, 0, 0, 0.4);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      cursor: grab;
+      user-select: none;
     }
-    .subtitle-list {
+    .drag-header:active {
+      cursor: grabbing;
+    }
+    .header-left, .header-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .icon-btn {
+      background: none;
+      border: none;
+      color: rgba(255, 255, 255, 0.7);
+      cursor: pointer;
+      font-size: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 4px;
+      border-radius: 4px;
+      transition: all 0.2s;
+    }
+    .icon-btn:hover {
+      color: white;
+      background: rgba(255, 255, 255, 0.1);
+    }
+    .play-pause-btn {
+      background: #d93025;
+      color: white;
+      border-radius: 50%;
+      width: 28px;
+      height: 28px;
+    }
+    .play-pause-btn:hover {
+      background: #e53935;
+    }
+    .lang-select {
+      color: rgba(255, 255, 255, 0.9);
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .content-area {
+      padding: 16px 24px;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      gap: 6px;
+      gap: 16px;
+      max-height: 400px;
+      overflow-y: auto;
     }
-    .subtitle-span {
-      color: #ffd700;
-      font-size: 22px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
-                   "PingFang SC", "Noto Sans SC", sans-serif;
-      font-weight: 600;
-      text-shadow:
-        0 2px 4px rgba(0, 0, 0, 0.9),
-        0 0 10px rgba(0, 0, 0, 0.7);
-      text-align: center;
-      line-height: 1.45;
+    .content-area::-webkit-scrollbar {
+      width: 6px;
+    }
+    .content-area::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.2);
+      border-radius: 3px;
+    }
+    .subtitle-block {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
       transition: opacity 0.3s;
     }
-    .subtitle-span.streaming::after {
+    .original-text {
+      color: rgba(255, 255, 255, 0.65);
+      font-size: 15px;
+      line-height: 1.5;
+    }
+    .translated-text {
+      color: #ffffff;
+      font-size: 18px;
+      font-weight: 500;
+      line-height: 1.5;
+      text-shadow: 0 1px 2px rgba(0,0,0,0.5);
+    }
+    .translated-text.streaming::after {
       content: '|';
       animation: blink 0.6s infinite;
       color: #ffd700;
       font-weight: 300;
+      margin-left: 2px;
     }
-    .subtitle-span.finished {
-      opacity: 0.75;
+    .translated-text.finished {
+      opacity: 0.9;
     }
     @keyframes blink {
       0%, 100% { opacity: 1; }
@@ -203,10 +269,9 @@ function ensureSubtitleContainer() {
     .system-status {
       color: rgba(255, 255, 255, 0.5);
       font-size: 14px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
-                   "PingFang SC", "Noto Sans SC", sans-serif;
       font-style: italic;
       text-align: center;
+      padding: 10px;
       animation: status-fade 1.8s ease-in-out infinite;
     }
     @keyframes status-fade {
@@ -218,16 +283,36 @@ function ensureSubtitleContainer() {
   subtitleWrapper = document.createElement('div');
   subtitleWrapper.className = 'wrapper';
 
-  subtitleOriginal = document.createElement('div');
-  subtitleOriginal.className = 'original-row';
+  subtitleHeader = document.createElement('div');
+  subtitleHeader.className = 'drag-header';
+  subtitleHeader.innerHTML = \`
+    <div class="header-left">
+      <button class="icon-btn play-pause-btn">⏸</button>
+      <div class="lang-select">英文 ⇄ 中文普通话</div>
+    </div>
+    <div class="header-right">
+      <button class="icon-btn" title="Settings">⚙</button>
+      <button class="icon-btn close-btn" title="Close">✕</button>
+    </div>
+  \`;
+
+  // 绑定拖拽事件
+  subtitleHeader.addEventListener('mousedown', onDragStart);
+  window.addEventListener('mousemove', onDragMove, true);
+  window.addEventListener('mouseup', onDragEnd, true);
+
+  // 绑定关闭按钮事件
+  subtitleHeader.querySelector('.close-btn').addEventListener('click', () => {
+    hideSubtitle();
+  });
 
   subtitleList = document.createElement('div');
-  subtitleList.className = 'subtitle-list';
+  subtitleList.className = 'content-area';
 
-  subtitleWrapper.appendChild(subtitleOriginal);
+  subtitleWrapper.appendChild(subtitleHeader);
   subtitleWrapper.appendChild(subtitleList);
 
-  systemStatus = document.createElement('span');
+  systemStatus = document.createElement('div');
   systemStatus.className = 'system-status';
   systemStatus.textContent = '正在连接翻译引擎...';
   systemStatus.style.display = 'none';
@@ -245,6 +330,39 @@ function ensureSubtitleContainer() {
   }
 }
 
+// 拖拽逻辑实现
+function onDragStart(e) {
+  if (e.target.closest('button')) return; // 点击按钮时不拖拽
+  isDragging = true;
+  dragStartX = e.clientX;
+  dragStartY = e.clientY;
+
+  // 切换为绝对定位以支持自由拖拽，移除 bottom 和 transform
+  const rect = subtitleHost.getBoundingClientRect();
+  subtitleHost.style.transform = 'none';
+  subtitleHost.style.bottom = 'auto';
+  subtitleHost.style.right = 'auto';
+  subtitleHost.style.left = rect.left + 'px';
+  subtitleHost.style.top = rect.top + 'px';
+
+  initialLeft = rect.left;
+  initialTop = rect.top;
+
+  e.preventDefault();
+}
+
+function onDragMove(e) {
+  if (!isDragging) return;
+  const dx = e.clientX - dragStartX;
+  const dy = e.clientY - dragStartY;
+  subtitleHost.style.left = (initialLeft + dx) + 'px';
+  subtitleHost.style.top = (initialTop + dy) + 'px';
+}
+
+function onDragEnd() {
+  isDragging = false;
+}
+
 function showSystemStatus() {
   ensureSubtitleContainer();
   if (systemStatus) {
@@ -257,7 +375,6 @@ function clearSystemStatus() {
   if (systemStatus) {
     systemStatus.style.display = 'none';
   }
-  // 如果没有活跃的字幕 span，关闭 wrapper
   if (knownTasks.size === 0 && subtitleWrapper) {
     subtitleWrapper.classList.remove('on');
   }
@@ -269,59 +386,68 @@ function handleStreamSubtitle(msg) {
   const taskId = msg.taskId || '';
   if (!taskId) return;
 
-  // ── 更新原文行 ────────────────────────────────────────────────────
-  if (msg.original) {
-    subtitleOriginal.textContent = msg.original;
-  }
-
-  // ── 首 token 到达：清除"正在连接"指示器 ────────────────────────
   if (msg.text && !msg.isFinal) {
     clearSystemStatus();
   }
 
-  // ── 查找或创建 span ──────────────────────────────────────────────
-  let span = knownTasks.get(taskId);
-  if (!span) {
-    span = document.createElement('span');
-    span.id = 'subtitle-' + taskId;
-    span.className = 'subtitle-span streaming';
+  let blockInfo = knownTasks.get(taskId);
+  if (!blockInfo) {
+    const block = document.createElement('div');
+    block.className = 'subtitle-block';
+
+    const origDiv = document.createElement('div');
+    origDiv.className = 'original-text';
+
+    const transDiv = document.createElement('div');
+    transDiv.className = 'translated-text streaming';
+
+    block.appendChild(origDiv);
+    block.appendChild(transDiv);
 
     const taskNum = Number.parseInt(taskId, 10);
     let insertBefore = null;
-    for (const [existingId, existingSpan] of knownTasks.entries()) {
+    for (const [existingId, info] of knownTasks.entries()) {
       if (Number.parseInt(existingId, 10) > taskNum) {
-        insertBefore = existingSpan;
+        insertBefore = info.block;
         break;
       }
     }
-    subtitleList.insertBefore(span, insertBefore);
-    knownTasks.set(taskId, span);
+    subtitleList.insertBefore(block, insertBefore);
+    blockInfo = { block, origDiv, transDiv };
+    knownTasks.set(taskId, blockInfo);
 
-    // 清理过期 span（超过 MAX_SPANS 句）
     pruneOldSpans();
   }
 
-  // ── 追加文本 ──────────────────────────────────────────────────────
-  if (msg.text) {
-    span.textContent += msg.text;
+  if (msg.original) {
+    blockInfo.origDiv.textContent = msg.original;
     subtitleWrapper.classList.add('on');
     resetIdleTimer();
   }
 
-  // ── 结束标记 ─────────────────────────────────────────────────────
-  if (msg.isFinal) {
-    span.classList.remove('streaming');
-    span.classList.add('finished');
+  if (msg.text) {
+    blockInfo.transDiv.textContent += msg.text;
+    subtitleWrapper.classList.add('on');
     resetIdleTimer();
+  }
+
+  if (msg.isFinal) {
+    blockInfo.transDiv.classList.remove('streaming');
+    blockInfo.transDiv.classList.add('finished');
+    resetIdleTimer();
+  }
+  
+  // 自动滚动到底部
+  if (subtitleList) {
+    subtitleList.scrollTop = subtitleList.scrollHeight;
   }
 }
 
 function pruneOldSpans() {
   while (knownTasks.size > MAX_SPANS) {
-    // 移除最早创建的 span（Map 保持插入顺序）
-    const [oldestId, oldestSpan] = knownTasks.entries().next().value;
-    oldestSpan.style.opacity = '0';
-    setTimeout(() => oldestSpan.remove(), 300);
+    const [oldestId, info] = knownTasks.entries().next().value;
+    info.block.style.opacity = '0';
+    setTimeout(() => info.block.remove(), 300);
     knownTasks.delete(oldestId);
   }
 }
@@ -334,8 +460,7 @@ function resetIdleTimer() {
 function hideSubtitle() {
   if (subtitleWrapper) {
     subtitleWrapper.classList.remove('on');
-    // 清除所有 span 的 streaming 状态
-    knownTasks.forEach(span => span.classList.remove('streaming'));
+    knownTasks.forEach(info => info.transDiv.classList.remove('streaming'));
   }
 }
 
