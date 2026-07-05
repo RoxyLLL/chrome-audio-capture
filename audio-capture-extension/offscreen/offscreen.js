@@ -175,6 +175,11 @@ async function startCapture(streamId, tabId, key, lang) {
     });
     console.log('[Offscreen] getUserMedia 成功, audioTracks=%s', stream.getAudioTracks().length);
 
+    stream.getAudioTracks()[0].onended = () => {
+      console.log('[Offscreen] 捕获流已断开 (页面刷新/关闭)，通知 SW 停止捕获');
+      chrome.runtime.sendMessage({ action: 'stop_capture' }).catch(() => {});
+    };
+
     // 创建 AudioContext
     audioContext = new AudioContext({ sampleRate: SAMPLE_RATE });
     console.log('[Offscreen] AudioContext 已创建, state=%s', audioContext.state);
@@ -427,10 +432,8 @@ async function runTranslation(textToTranslate) {
               sendStreamChunk(taskId, textToTranslate, delta, false);
               fullTranslation += delta;
             }
-          } catch (_) {
-            // 仅将当前未完成行放回 buffer，已处理的行不重试，避免死循环
-            streamBuffer = trimmed + (streamBuffer ? '\n' + streamBuffer : '');
-            break;
+          } catch (e) {
+            console.warn('[Offscreen] 无法解析 LLM 响应 JSON:', payload);
           }
         }
       }
@@ -493,7 +496,10 @@ async function stopCapture({ preserveKeys = false } = {}) {
     source = null;
   }
   if (stream) {
-    stream.getTracks().forEach(t => t.stop());
+    stream.getTracks().forEach(t => {
+      t.onended = null;
+      t.stop();
+    });
     stream = null;
   }
   if (audioContext && audioContext.state !== 'closed') {
